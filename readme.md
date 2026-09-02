@@ -68,3 +68,7 @@ list-card 的lovelace-ui配置：
 
               - {{ state_attr('sensor.zui_xin_you_jie', 'tips')}}
 ```
+
+## 许可证
+
+本项目采用 [GNU 通用公共许可证第 3 版或更高版本](LICENSE)（GPL-3.0-or-later）授权。
