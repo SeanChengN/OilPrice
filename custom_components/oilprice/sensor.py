@@ -1,121 +1,110 @@
-"""
-A component which allows you to parse http://www.qiyoujiage.com/zhejiang.shtml get oil price
+"""Legacy overview plus four numeric fuel-price sensors."""
 
-For more details about this component, please refer to the documentation at
-https://github.com/SeanChengN/OilPrice/
+import json
 
-"""
-import re
-import logging
 import voluptuous as vol
-import datetime
-from homeassistant.helpers.entity import Entity
-import homeassistant.helpers.config_validation as cv
-from homeassistant.components.sensor import (PLATFORM_SCHEMA)
-from homeassistant.const import (CONF_NAME, CONF_REGION)
-from requests import request, exceptions
-from bs4 import BeautifulSoup
 
-__version__ = '1.0.1'
-_LOGGER = logging.getLogger(__name__)
+from homeassistant.components.sensor import PLATFORM_SCHEMA, SensorEntity, SensorStateClass
+from homeassistant.const import CONF_NAME, CONF_REGION
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-REQUIREMENTS = ['requests', 'beautifulsoup4']
+from .api import canonical_region
+from .const import DOMAIN, FUEL_NAMES, ICON, UPDATE_INTERVAL, VERSION
+from .coordinator import OilPriceDataUpdateCoordinator
 
-COMPONENT_REPO = 'https://github.com/SeanChengN/OilPrice/'
-SCAN_INTERVAL = datetime.timedelta(hours=8)
-ICON = 'mdi:gas-station'
+__version__ = VERSION
+SCAN_INTERVAL = UPDATE_INTERVAL
 
 PLATFORM_SCHEMA = PLATFORM_SCHEMA.extend({
     vol.Required(CONF_NAME): cv.string,
     vol.Required(CONF_REGION): cv.string,
 })
 
+
+def _entities(coordinator, name, region, config_entry=None):
+    return [OilPriceSensor(coordinator, name)] + [
+        OilPriceFuelSensor(coordinator, name, region, key, config_entry)
+        for key in FUEL_NAMES
+    ]
+
+
 async def async_setup_entry(hass, config_entry, async_add_entities):
-    """Set up oil price sensor from a config entry."""
-    _LOGGER.info("Setting up oil price sensor from config entry")
-    
-    # 从配置条目获取配置
+    """Add all entities after the entry's single initial refresh."""
     config = config_entry.data
-    name = config.get(CONF_NAME)
-    region = config.get(CONF_REGION)
-    
-    # 创建传感器
-    sensor = OilPriceSensor(name=name, region=region)
-    
-    # 添加到HA
-    async_add_entities([sensor], True)
-    
-    return True
+    async_add_entities(_entities(
+        config_entry.runtime_data, config[CONF_NAME], config[CONF_REGION], config_entry
+    ))
+
 
 async def async_setup_platform(hass, config, async_add_entities, discovery_info=None):
-    """Set up oil price sensor from YAML configuration."""
-    _LOGGER.info("Setting up oil price sensor from YAML")
-    async_add_entities([OilPriceSensor(name=config[CONF_NAME], region=config[CONF_REGION])], True)
+    """Keep the legacy YAML platform without creating a config entry."""
+    coordinator = OilPriceDataUpdateCoordinator(
+        hass, config[CONF_NAME], config[CONF_REGION]
+    )
+    await coordinator.async_refresh()
+    async_add_entities(_entities(coordinator, config[CONF_NAME], config[CONF_REGION]))
 
-class OilPriceSensor(Entity):
-    def __init__(self, name: str, region: str):
-        self._name = name
-        self._region = region
-        self._state = None
-        self._entries = {}
-        self._available = True
 
-    def update(self):
-        """Update sensor data."""
-        _LOGGER.info("Updating oil price info from http://www.qiyoujiage.com/")
-        try:
-            header = {
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/67.0.3396.79 Safari/537.36'
-            }
-            response = request('GET', 'http://www.qiyoujiage.com/' + self._region + '.shtml', 
-                              headers=header, timeout=10)
-            response.raise_for_status()
-            response.encoding = 'utf-8'
-            
-            soup = BeautifulSoup(response.text, "lxml")
-            dls = soup.select("#youjia > dl")
-            self._state = soup.select("#youjiaCont > div")[1].contents[0].strip()
+class OilPriceSensor(CoordinatorEntity, SensorEntity):
+    """Keep the overview's existing name, ID generation and attributes."""
 
-            for dl in dls:
-                match = re.search(r"\d+", dl.select('dt')[0].text)
-                if match:
-                    k = match.group()
-                    self._entries[k] = dl.select('dd')[0].text
-            self._entries["update_time"] = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-            self._entries["tips"] = soup.select("#youjiaCont > div:nth-of-type(2) > span")[0].text.strip()
-            self._entries["status"] = "online"
-            self._available = True
-            
-        except Exception as err:
-            _LOGGER.error("Error updating oil price data: %s", err)
-            self._state = "Unavailable"
-            self._entries["status"] = "offline"
-            self._entries["error"] = str(err)
-            self._entries["update_time"] = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-            self._available = False
+    _attr_icon = ICON
+    _attr_has_entity_name = False
+
+    def __init__(self, coordinator, name):
+        super().__init__(coordinator)
+        self._attr_name = name
+        # Deliberately no unique_id: existing overview IDs must not migrate.
 
     @property
-    def name(self):
-        return self._name
-
-    @property
-    def state(self):
-        return self._state
-
-    @property
-    def icon(self):
-        return ICON
-
-    @property
-    def available(self):
-        """Return if entity is available."""
-        return self._available
+    def native_value(self):
+        if not self.available:
+            return "Unavailable"
+        return (self.coordinator.data or {}).get("state")
 
     @property
     def extra_state_attributes(self):
-        return self._entries
+        entries = {
+            key: value for key, value in (self.coordinator.data or {}).items()
+            if key != "state"
+        }
+        entries["update_time"] = self.coordinator.last_attempt_time
+        entries["status"] = "online" if self.available else "offline"
+        if not self.available and self.coordinator.last_exception is not None:
+            entries["error"] = str(self.coordinator.last_exception)
+        return entries
+
+
+class OilPriceFuelSensor(CoordinatorEntity, SensorEntity):
+    """One numeric measurement, with no changing diagnostic attributes."""
+
+    _attr_icon = ICON
+    _attr_has_entity_name = False
+    _attr_native_unit_of_measurement = "元/升"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 2
+    _attr_entity_registry_enabled_default = True
+
+    def __init__(self, coordinator, name, region, key, config_entry=None):
+        super().__init__(coordinator)
+        self._fuel_key = key
+        self._attr_name = f"{name} {FUEL_NAMES[key]}"
+        if config_entry is None:
+            # JSON preserves the tuple boundaries, even if names contain ':' etc.
+            identity = json.dumps([canonical_region(region), name], ensure_ascii=False)
+            self._attr_unique_id = f"yaml:{identity}:{key}"
+        else:
+            self._attr_unique_id = f"{config_entry.entry_id}:{key}"
+            self._attr_device_info = DeviceInfo(
+                identifiers={(DOMAIN, config_entry.entry_id)},
+                name=name,
+                manufacturer="OilPrice",
+                model="Regional fuel prices",
+            )
 
     @property
-    def should_poll(self):
-        """Return True if the sensor should be polled."""
-        return True
+    def native_value(self):
+        value = (self.coordinator.data or {}).get(self._fuel_key)
+        return float(value) if value is not None else None

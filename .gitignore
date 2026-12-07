@@ -1,0 +1,24 @@
+# Local collaboration and generated analysis data
+AGENTS.md
+**/AGENTS.md
+CLAUDE.md
+GEMINI.md
+.agents/
+.codex/
+.claude/
+.codegraph/
+.hindsight/
+
+# Local runtime, credentials and recoverable backups
+.env
+.env.*
+!.env.example
+secrets.yaml
+.storage/
+.validation/
+.recycle-bin/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+*.log
