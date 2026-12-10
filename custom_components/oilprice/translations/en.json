@@ -1,0 +1,61 @@
+{
+  "title": "Oil Price",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Set up oil prices",
+        "description": "Choose a source and how to display adjustment tips. Prices and forecasts may differ between sources.",
+        "data": {
+          "name": "Name",
+          "region": "Region code",
+          "source": "Data source",
+          "tips_mode": "Tips display"
+        },
+        "data_description": {
+          "region": "For example: zhejiang or shanxi-3.",
+          "source": "All prices, adjustment time and tips come from the selected site.",
+          "tips_mode": "Concise extracts domestic conclusions; full keeps the original text."
+        }
+      }
+    },
+    "error": {
+      "invalid_settings": "Select a supported source and tips display mode."
+    },
+    "abort": {
+      "already_configured": "This name is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Oil price options",
+        "description": "Changing the source reloads this configuration and fetches from the selected site. Prices and forecasts may differ; existing entities and history are retained.",
+        "data": {
+          "source": "Data source",
+          "tips_mode": "Tips display"
+        },
+        "data_description": {
+          "source": "Prices, adjustment time and tips switch together.",
+          "tips_mode": "The full text is always available in the overview tips_full attribute."
+        }
+      }
+    },
+    "error": {
+      "invalid_settings": "Select a supported source and tips display mode."
+    }
+  },
+  "selector": {
+    "source": {
+      "options": {
+        "huangjinjiage": "Huangjinjiage",
+        "qiyoujiage": "Qiyoujiage (legacy source)"
+      }
+    },
+    "tips_mode": {
+      "options": {
+        "concise": "Concise domestic adjustment tips",
+        "full": "Full original tips"
+      }
+    }
+  }
+}

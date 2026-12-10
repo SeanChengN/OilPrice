@@ -1,0 +1,61 @@
+{
+  "title": "油价",
+  "config": {
+    "step": {
+      "user": {
+        "title": "设置油价",
+        "description": "选择数据来源和调价提示显示方式。不同网站的价格与预测可能不同。",
+        "data": {
+          "name": "名称",
+          "region": "地区代码",
+          "source": "数据来源",
+          "tips_mode": "提示显示"
+        },
+        "data_description": {
+          "region": "例如 zhejiang 或 shanxi-3。",
+          "source": "四档价格、调价时间和提示统一取自所选网站。",
+          "tips_mode": "精简模式只展示国内调价结论；完整模式保留原文。"
+        }
+      }
+    },
+    "error": {
+      "invalid_settings": "请选择支持的数据来源和提示模式。"
+    },
+    "abort": {
+      "already_configured": "已存在同名配置。"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "油价选项",
+        "description": "切换来源后会自动重载并获取所选网站的数据。不同来源的价格和预测可能不同；实体和已有历史保留。",
+        "data": {
+          "source": "数据来源",
+          "tips_mode": "提示显示"
+        },
+        "data_description": {
+          "source": "价格、调价时间和提示一起切换。",
+          "tips_mode": "总览的 tips_full 属性始终保留完整提示。"
+        }
+      }
+    },
+    "error": {
+      "invalid_settings": "请选择支持的数据来源和提示模式。"
+    }
+  },
+  "selector": {
+    "source": {
+      "options": {
+        "huangjinjiage": "金价查询网",
+        "qiyoujiage": "汽油价格网（旧来源）"
+      }
+    },
+    "tips_mode": {
+      "options": {
+        "concise": "精简国内调价提示",
+        "full": "完整原文"
+      }
+    }
+  }
+}

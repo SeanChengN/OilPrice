@@ -8,7 +8,7 @@ from homeassistant.util import dt as dt_util
 from requests import RequestException, request
 
 from .api import parse_oilprice, region_url
-from .const import DOMAIN, UPDATE_INTERVAL
+from .const import DEFAULT_SOURCE, DEFAULT_TIPS_MODE, DOMAIN, UPDATE_INTERVAL, VERSION, source_settings
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -16,7 +16,7 @@ _LOGGER = logging.getLogger(__name__)
 class OilPriceDataUpdateCoordinator(DataUpdateCoordinator[dict]):
     """Fetch off the event loop and retain the last successful snapshot."""
 
-    def __init__(self, hass, name, region, config_entry=None):
+    def __init__(self, hass, name, region, config_entry=None, *, source=DEFAULT_SOURCE, tips_mode=DEFAULT_TIPS_MODE):
         super().__init__(
             hass,
             _LOGGER,
@@ -28,17 +28,19 @@ class OilPriceDataUpdateCoordinator(DataUpdateCoordinator[dict]):
             ),
         )
         self.region = region
+        self.source, self.tips_mode = source_settings({"source": source, "tips_mode": tips_mode})
+        self.source_url = region_url(region, self.source)
         self.last_attempt_time = None
 
     def _fetch_data(self):
         response = request(
             "GET",
-            region_url(self.region),
-            headers={"User-Agent": "Mozilla/5.0 (compatible; OilPrice/1.1)"},
+            self.source_url,
+            headers={"User-Agent": f"Mozilla/5.0 (compatible; OilPrice/{VERSION})"},
             timeout=10,
         )
         response.raise_for_status()
-        return parse_oilprice(response.content)
+        return parse_oilprice(response.content, self.source, self.tips_mode)
 
     async def _async_update_data(self):
         try:
@@ -47,4 +49,7 @@ class OilPriceDataUpdateCoordinator(DataUpdateCoordinator[dict]):
             raise UpdateFailed(str(err)) from err
         finally:
             self.last_attempt_time = dt_util.now().strftime("%Y-%m-%d %H:%M:%S")
-        return {"state": state, **entries, "update_time": self.last_attempt_time}
+        return {
+            "state": state, **entries, "update_time": self.last_attempt_time,
+            "source": self.source, "source_url": self.source_url,
+        }

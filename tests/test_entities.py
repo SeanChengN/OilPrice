@@ -80,7 +80,7 @@ class EntityTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(overview.has_entity_name)
         self.assertFalse(overview.should_poll)
         self.assertEqual(overview.native_value, NEXT_TIME)
-        self.assertEqual(set(overview.extra_state_attributes), {"92", "95", "98", "0", "tips", "update_time", "status"})
+        self.assertEqual(set(overview.extra_state_attributes), {"92", "95", "98", "0", "tips", "tips_full", "source", "source_url", "update_time", "status"})
         self.assertEqual(overview.extra_state_attributes["status"], "online")
 
     async def test_numeric_metadata_and_shared_snapshot(self):
@@ -251,8 +251,116 @@ class EntityTests(unittest.IsolatedAsyncioTestCase):
     async def test_versions_and_config_flow_remain_compatible(self):
         manifest = json.loads((ROOT / "custom_components/oilprice/manifest.json").read_text(encoding="utf-8"))
         self.assertEqual(manifest["version"], VERSION)
-        self.assertEqual(sensor.__version__, "1.1.0")
+        self.assertEqual(sensor.__version__, "1.2.0")
         self.assertEqual(UPDATE_INTERVAL, timedelta(hours=8))
         from custom_components.oilprice.config_flow import OilPriceConfigFlow
         self.assertEqual(OilPriceConfigFlow.VERSION, 1)
         self.assertNotIn("CONNECTION_CLASS", OilPriceConfigFlow.__dict__)
+
+    async def test_yaml_source_and_full_mode_fetch_once(self):
+        from test_sources import OLD_TIPS, old_html
+        config = sensor.PLATFORM_SCHEMA({"platform": "oilprice", "name": "油价", "region": "shanxisheng", "source": "qiyoujiage", "tips_mode": "full"})
+        response = Mock(content=old_html().encode("utf-8"))
+        added = Mock()
+        with patch.object(coordinator_module, "request", return_value=response) as request:
+            await sensor.async_setup_platform(self.hass, config, added)
+        entities = added.call_args.args[0]
+        self.coordinators.append(entities[0].coordinator)
+        request.assert_called_once()
+        self.assertEqual(request.call_args.args[1], "http://www.qiyoujiage.com/shanxi-3.shtml")
+        self.assertEqual(len(entities), 5)
+        self.assertEqual(entities[0].extra_state_attributes["tips"], OLD_TIPS)
+        self.assertEqual(entities[0].extra_state_attributes["source"], "qiyoujiage")
+
+    async def test_entry_options_override_original_source_and_reload_listener(self):
+        from test_sources import old_html
+        entry = ConfigEntry(
+            version=1, minor_version=1, domain="oilprice", title="油价",
+            data={"name": "油价", "region": "zhejiang", "source": "huangjinjiage", "tips_mode": "full"},
+            options={"source": "qiyoujiage", "tips_mode": "concise"}, source="user",
+            unique_id="油价", discovery_keys=MappingProxyType({}), subentries_data=[],
+        )
+        with patch.object(coordinator_module, "request", return_value=Mock(content=old_html().encode("utf-8"))), patch.object(self.hass.config_entries, "async_forward_entry_setups", new=AsyncMock()):
+            await oilprice.async_setup_entry(self.hass, entry)
+        self.coordinators.append(entry.runtime_data)
+        self.assertEqual(entry.runtime_data.source, "qiyoujiage")
+        self.assertEqual(entry.runtime_data.tips_mode, "concise")
+        with patch.object(self.hass.config_entries, "async_reload", new=AsyncMock(return_value=True)) as reload:
+            await oilprice.async_update_options(self.hass, entry)
+            reload.assert_awaited_once_with(entry.entry_id)
+
+    async def test_fresh_source_failure_never_reuses_previous_source_prices(self):
+        current = self.coordinator()
+        await self.refresh(current)
+        changed = OilPriceDataUpdateCoordinator(self.hass, "油价", "zhejiang", source="qiyoujiage")
+        self.coordinators.append(changed)
+        with patch.object(coordinator_module, "request", side_effect=Timeout("selected source offline")), self.assertLogs(coordinator_module._LOGGER, level="ERROR"):
+            await changed.async_refresh()
+        entities = sensor._entities(changed, "油价", "zhejiang")
+        self.assertTrue(all(not e.available for e in entities))
+        self.assertNotIn("92", entities[0].extra_state_attributes)
+        self.assertEqual(entities[0].extra_state_attributes["source"], "qiyoujiage")
+        self.assertEqual(current.data["92"], "7.11")
+
+    async def test_source_and_mode_do_not_change_entity_identity(self):
+        entry = self.entry()
+        original = sensor._entities(self.coordinator(), "油价", "zhejiang", entry)
+        changed = OilPriceDataUpdateCoordinator(self.hass, "油价", "zhejiang", source="qiyoujiage", tips_mode="full")
+        self.coordinators.append(changed)
+        replacement = sensor._entities(changed, "油价", "zhejiang", entry)
+        self.assertEqual([e.unique_id for e in original], [e.unique_id for e in replacement])
+        self.assertEqual([e.name for e in original], [e.name for e in replacement])
+
+    async def test_setup_form_selectors_and_legacy_input_defaults(self):
+        from custom_components.oilprice.config_flow import OilPriceConfigFlow
+        flow = OilPriceConfigFlow()
+        flow.hass = self.hass
+        form = await flow.async_step_user()
+        fields = {key.schema for key in form["data_schema"].schema}
+        self.assertEqual(fields, {"name", "region", "source", "tips_mode"})
+        with patch.object(flow, "async_set_unique_id", new=AsyncMock()), patch.object(flow, "_abort_if_unique_id_configured"):
+            result = await flow.async_step_user({"name": "油价", "region": "zhejiang"})
+        self.assertEqual(result["type"], "create_entry")
+        self.assertEqual(result["data"]["source"], "huangjinjiage")
+        self.assertEqual(result["data"]["tips_mode"], "concise")
+
+    async def test_options_form_prefill_save_and_invalid_input(self):
+        from custom_components.oilprice.config_flow import OilPriceOptionsFlow
+        entry = self.entry()
+        flow = OilPriceOptionsFlow()
+        flow.hass = self.hass
+        with patch.object(OilPriceOptionsFlow, "config_entry", new=property(lambda _: entry)):
+            form = await flow.async_step_init()
+            defaults = {key.schema: key.default() for key in form["data_schema"].schema}
+            self.assertEqual(defaults, {"source": "huangjinjiage", "tips_mode": "concise"})
+            saved = await flow.async_step_init({"source": "qiyoujiage", "tips_mode": "full"})
+            self.assertEqual(saved["data"], {"source": "qiyoujiage", "tips_mode": "full"})
+            invalid = await flow.async_step_init({"source": "other", "tips_mode": "full"})
+            self.assertEqual(invalid["errors"], {"base": "invalid_settings"})
+
+    async def test_translated_selector_keys_are_complete(self):
+        root = ROOT / "custom_components/oilprice"
+        def leaves(value, prefix=""):
+            return {key for k, v in value.items() for key in (leaves(v, prefix + k + ".") if isinstance(v, dict) else {prefix + k})}
+        english = json.loads((root / "strings.json").read_text(encoding="utf-8"))
+        for language in ("en", "zh-Hans"):
+            translation = json.loads((root / f"translations/{language}.json").read_text(encoding="utf-8"))
+            self.assertEqual(leaves(translation), leaves(english))
+            self.assertEqual(set(translation["selector"]["source"]["options"]), {"huangjinjiage", "qiyoujiage"})
+
+    async def test_native_ha_translation_loader_without_server_credentials(self):
+        from homeassistant import loader
+        from homeassistant.helpers.translation import async_get_translations
+        # Read the copied source bundle through HA's own loader in this isolated
+        # process; never use the running service's auth or configuration storage.
+        self.hass.config.config_dir = str(ROOT)
+        loader.async_setup(self.hass)
+        for language, source_label, site_label in (
+            ("en", "Data source", "Huangjinjiage"),
+            ("zh-Hans", "数据来源", "金价查询网"),
+        ):
+            resources = {}
+            for category in ("config", "options", "selector"):
+                resources.update(await async_get_translations(self.hass, language, category, ["oilprice"]))
+            self.assertIn(source_label, resources.values())
+            self.assertIn(site_label, resources.values())

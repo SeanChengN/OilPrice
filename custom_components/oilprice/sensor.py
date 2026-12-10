@@ -11,7 +11,10 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .api import canonical_region
-from .const import DOMAIN, FUEL_NAMES, ICON, UPDATE_INTERVAL, VERSION
+from .const import (
+    CONF_SOURCE, CONF_TIPS_MODE, DEFAULT_SOURCE, DEFAULT_TIPS_MODE,
+    DOMAIN, FUEL_NAMES, ICON, SOURCES, TIPS_MODES, UPDATE_INTERVAL, VERSION, source_settings,
+)
 from .coordinator import OilPriceDataUpdateCoordinator
 
 __version__ = VERSION
@@ -20,6 +23,8 @@ SCAN_INTERVAL = UPDATE_INTERVAL
 PLATFORM_SCHEMA = PLATFORM_SCHEMA.extend({
     vol.Required(CONF_NAME): cv.string,
     vol.Required(CONF_REGION): cv.string,
+    vol.Optional(CONF_SOURCE, default=DEFAULT_SOURCE): vol.In(SOURCES),
+    vol.Optional(CONF_TIPS_MODE, default=DEFAULT_TIPS_MODE): vol.In(TIPS_MODES),
 })
 
 
@@ -40,8 +45,9 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
 
 async def async_setup_platform(hass, config, async_add_entities, discovery_info=None):
     """Keep the legacy YAML platform without creating a config entry."""
+    source, tips_mode = source_settings(config)
     coordinator = OilPriceDataUpdateCoordinator(
-        hass, config[CONF_NAME], config[CONF_REGION]
+        hass, config[CONF_NAME], config[CONF_REGION], source=source, tips_mode=tips_mode
     )
     await coordinator.async_refresh()
     async_add_entities(_entities(coordinator, config[CONF_NAME], config[CONF_REGION]))
@@ -71,6 +77,8 @@ class OilPriceSensor(CoordinatorEntity, SensorEntity):
             if key != "state"
         }
         entries["update_time"] = self.coordinator.last_attempt_time
+        entries["source"] = self.coordinator.source
+        entries["source_url"] = self.coordinator.source_url
         entries["status"] = "online" if self.available else "offline"
         if not self.available and self.coordinator.last_exception is not None:
             entries["error"] = str(self.coordinator.last_exception)

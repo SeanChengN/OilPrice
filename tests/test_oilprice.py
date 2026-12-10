@@ -2,6 +2,8 @@
 
 import importlib.util
 from pathlib import Path
+import sys
+import types
 import unittest
 
 
@@ -17,7 +19,10 @@ def load_module(name, path):
     return module
 
 
-api = load_module("oilprice_test_api", INTEGRATION / "api.py")
+package = types.ModuleType("oilprice_parser_test")
+package.__path__ = [str(INTEGRATION)]
+sys.modules[package.__name__] = package
+api = load_module("oilprice_parser_test.api", INTEGRATION / "api.py")
 
 
 NEXT_TIME = "下次国内成品油价调整窗口时间为2026年12月10日24时"
@@ -103,23 +108,24 @@ class ParserTests(unittest.TestCase):
 
     def test_latest_news_wins_over_history_and_preserves_nested_text(self):
         _, entries = api.parse_oilprice(vertical_html())
-        self.assertIn("今日油价涨跌最新消息", entries["tips"])
-        self.assertIn("上调40元/吨", entries["tips"])
-        self.assertNotIn("11月26日", entries["tips"])
+        self.assertIn("今日油价涨跌最新消息", entries["tips_full"])
+        self.assertEqual(entries["tips"], "预计油价上调40元/吨。")
+        self.assertNotIn("11月26日", entries["tips_full"])
 
     def test_original_news_title_and_legacy_adjustment_sentence(self):
         html = vertical_html().replace("今日油价涨跌最新消息", "今日油价最新消息")
         html = html.replace(NEXT_TIME, "油价下次调价时间为2026年12月10日 24:00")
         state, entries = api.parse_oilprice(html)
         self.assertEqual(state, "油价下次调价时间为2026年12月10日 24:00")
-        self.assertIn("今日油价最新消息", entries["tips"])
+        self.assertIn("今日油价最新消息", entries["tips_full"])
 
     def test_notice_missing_is_bounded_and_scripts_are_ignored(self):
         html = vertical_html().replace(NOTICE, "")
         html += "<script>今日油价最新消息：虚假新闻</script>"
         state, entries = api.parse_oilprice(html)
         self.assertEqual(state, "暂无调价时间信息")
-        self.assertIsNone(entries["tips"])
+        self.assertEqual(entries["tips"], api.NO_CONCISE_TIPS)
+        self.assertIsNone(entries["tips_full"])
 
     def test_adjustment_without_punctuation_excludes_surrounding_page_content(self):
         html = "<div>下次油价12月10日24时调整</div>" + vertical_html().replace(NOTICE, "")
